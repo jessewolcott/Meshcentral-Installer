@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 
-if ! which lsb_release >/dev/null
-then
-sudo apt-get install -y lsb-core > null
+set -e  # Exit on error
+
+# Check if running as root
+if [ "$EUID" -eq 0 ]; then
+   echo "Please do not run this script as root. Run as a normal user with sudo privileges."
+   exit 1
 fi
 
-sudo apt-get install -y curl sudo  > null
+if ! which lsb_release >/dev/null 2>&1
+then
+sudo apt-get install -y lsb-core > /dev/null 2>&1
+fi
+
+sudo apt-get install -y curl sudo  > /dev/null 2>&1
 
 echo "Installing MeshCentral"
-curl -sL https://deb.nodesource.com/setup_18.x | sudo -E bash -
-sudo apt update > null
+curl -sL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt update > /dev/null
 sudo apt install -y gcc g++ make
 sudo apt install -y nodejs
 sudo npm install -g npm
@@ -26,12 +34,12 @@ mesh_pkg="$(
   cat <<EOF
 {
   "dependencies": {
-    "acme-client": "4.2.5",
-    "archiver": "5.3.1",
-    "meshcentral": "1.1.9",
-    "otplib": "10.2.3",
-    "pg": "8.7.1",
-    "pgtools": "0.3.2"
+    "acme-client": "^5.4.0",
+    "archiver": "^7.0.1",
+    "meshcentral": "latest",
+    "otplib": "^12.0.1",
+    "pg": "^8.13.1",
+    "pgtools": "^1.0.0"
   }
 }
 EOF
@@ -63,11 +71,6 @@ sudo systemctl daemon-reload
 sudo systemctl enable meshcentral.service
 sudo systemctl start meshcentral.service
 
-if [ -d "/opt/meshcentral/meshcentral-files/" ]; then
-  echo "Folder is there"
-  pause
-fi
-
 echo "You will now be given a choice of what database you want to use"
 
 # Choice for Database
@@ -80,34 +83,44 @@ break
 ;;
 
 "MongoDB")
-while ! [[ $CHECK_MESH_SERVICE1 ]]; do
-  CHECK_MESH_SERVICE1=$(sudo systemctl status meshcentral.service | grep "Active: active (running)")
-  echo -ne "Meshcentral not ready yet...${NC}\n"
+echo "Waiting for MeshCentral to be ready..."
+timeout=60
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet meshcentral.service; then
+    break
+  fi
+  echo -ne "Meshcentral not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 
 sudo systemctl stop meshcentral
 
 if [ $(lsb_release -si | tr '[:upper:]' '[:lower:]') = "ubuntu" ]
 then
-wget -qO - https://www.mongodb.org/static/pgp/server-5.0.asc | sudo apt-key add -
-echo "deb http://repo.mongodb.org/apt/ubuntu $(lsb_release -cs)/mongodb-org/5.0" multiverse | sudo tee /etc/apt/sources.list.d/mongodb-org-5.0.list
+curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu $(lsb_release -cs)/mongodb-org/8.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
 elif [ $(lsb_release -si | tr '[:upper:]' '[:lower:]') = "debian" ]
 then
-wget -qO - https://www.mongodb.org/static/pgp/server-5.0.asc | sudo apt-key add -
-echo "deb http://repo.mongodb.org/apt/debian $(lsb_release -cs)/mongodb-org/5.0" main | sudo tee /etc/apt/sources.list.d/mongodb-org-5.0.list
+curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+echo "deb [ signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/debian $(lsb_release -cs)/mongodb-org/8.0 main" | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
 fi
 
-sudo apt-get update > null
-sudo apt-get install -y mongodb-org > null
+sudo apt-get update > /dev/null
+sudo apt-get install -y mongodb-org > /dev/null
 sudo systemctl enable mongod
 sudo systemctl start mongod
 sed -i '/"settings": {/a "MongoDb": "mongodb://127.0.0.1:27017/meshcentral",\n"MongoDbCol": "meshcentral",' /opt/meshcentral/meshcentral-data/config.json
 
-while ! [[ $CHECK_MONGO_SERVICE ]]; do
-  CHECK_MONGO_SERVICE=$(sudo systemctl status mongod.service | grep "Active: active (running)")
-  echo -ne "MongoDB is not ready yet...${NC}\n"
+echo "Waiting for MongoDB to be ready..."
+timeout=60
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet mongod.service; then
+    break
+  fi
+  echo -ne "MongoDB is not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 
 sudo systemctl start meshcentral.service
@@ -115,25 +128,35 @@ break
 ;;
 
 "Postgres")
-while ! [[ $CHECK_MESH_SERVICE2 ]]; do
-  CHECK_MESH_SERVICE2=$(sudo systemctl status meshcentral.service | grep "Active: active (running)")
-  echo -ne "Meshcentral not ready yet...${NC}\n"
+echo "Waiting for MeshCentral to be ready..."
+timeout=60
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet meshcentral.service; then
+    break
+  fi
+  echo -ne "Meshcentral not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 
 sudo systemctl stop meshcentral
-sudo apt-get install -y postgresql  > null
+sudo apt-get install -y postgresql  > /dev/null
 sudo systemctl enable postgresql
 sudo systemctl start postgresql
 
-while ! [[ $CHECK_POSTGRES_SERVICE ]]; do
-  CHECK_POSTGRES_SERVICE=$(sudo systemctl status postgresql.service | grep "Active: active (exited)")
-  echo -ne "PostgreSQL is not ready yet...${NC}\n"
+echo "Waiting for PostgreSQL to be ready..."
+timeout=60
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet postgresql.service; then
+    break
+  fi
+  echo -ne "PostgreSQL is not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 
-DBUSER=$(cat /dev/urandom | tr -dc 'a-z' | fold -w 8 | head -n 1)
-DBPWD=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
+DBUSER=$(openssl rand -base64 12 | tr -dc 'a-z' | head -c 8)
+DBPWD=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 20)
 
 sudo -u postgres psql -c "CREATE DATABASE meshcentral"
 sudo -u postgres psql -c "CREATE USER ${DBUSER} WITH PASSWORD '${DBPWD}'"
@@ -144,7 +167,7 @@ sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE meshcentral TO ${DBUS
 
 if ! which jq >/dev/null
 then
-sudo apt-get install -y jq > null
+sudo apt-get install -y jq > /dev/null
 fi
 
 cat "/opt/meshcentral/meshcentral-data/config.json" |
@@ -174,28 +197,33 @@ case $DBOPT in
 
 if ! which jq >/dev/null
 then
-sudo apt-get install -y jq > null
+sudo apt-get install -y jq > /dev/null
 fi
 
 # DNS/SSL Setup
-echo -ne "Enter your preferred domain/dns address ${NC}: "
+echo -ne "Enter your preferred domain/dns address: "
 read dnsnames
 
-echo -ne "Enter your email address ${NC}: "
+echo -ne "Enter your email address: "
 read letsemail
 
-echo -ne "Enter your company name ${NC}: "
+echo -ne "Enter your company name: "
 read coname
 
-echo -ne "Enter your preferred username ${NC}: "
+echo -ne "Enter your preferred username: "
 read meshuname
 
-meshpwd=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 20 | head -n 1)
+meshpwd=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 20)
 
-while ! [[ $CHECK_MESH_SERVICE3 ]]; do
-  CHECK_MESH_SERVICE3=$(sudo systemctl status meshcentral.service | grep "Active: active (running)")
-  echo -ne "Meshcentral not ready yet...${NC}\n"
+echo "Waiting for MeshCentral to be ready..."
+timeout=60
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet meshcentral.service; then
+    break
+  fi
+  echo -ne "Meshcentral not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 sudo systemctl stop meshcentral.service
 
@@ -219,18 +247,18 @@ mv /opt/meshcentral/meshcentral-data/config2.json /opt/meshcentral/meshcentral-d
 echo "Getting MeshCentral SSL Cert"
 sudo systemctl start meshcentral
 
+echo "Waiting for MeshCentral to be ready for SSL certificate..."
 sleep 15
-while ! [[ $CHECK_MESH_SERVICE4 ]]; do
-  CHECK_MESH_SERVICE4=$(sudo systemctl status meshcentral.service | grep "Active: active (running)")
-  echo -ne "Meshcentral not ready yet...${NC}\n"
+timeout=120
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet meshcentral.service; then
+    break
+  fi
+  echo -ne "Meshcentral not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 sleep 3
-while ! [[ $CHECK_MESH_SERVICE5 ]]; do
-  CHECK_MESH_SERVICE5=$(sudo systemctl status meshcentral.service | grep "Active: active (running)")
-  echo -ne "Meshcentral not ready yet...${NC}\n"
-  sleep 3
-done
 
 sudo systemctl stop meshcentral
 
@@ -238,13 +266,19 @@ echo "Creating Username"
 
 node node_modules/meshcentral --createaccount $meshuname --pass $meshpwd --email $letsemail
 sleep 1
-node node_modules/meshcentral --adminaccount $meshuname 
+node node_modules/meshcentral --adminaccount $meshuname
 sleep 3
 sudo systemctl start meshcentral
-while ! [[ $CHECK_MESH_SERVICE6 ]]; do
-  CHECK_MESH_SERVICE6=$(sudo systemctl status meshcentral.service | grep "Active: active (running)")
-  echo -ne "Meshcentral not ready yet...${NC}\n"
+
+echo "Waiting for MeshCentral to be ready..."
+timeout=60
+while [ $timeout -gt 0 ]; do
+  if sudo systemctl is-active --quiet meshcentral.service; then
+    break
+  fi
+  echo -ne "Meshcentral not ready yet...\n"
   sleep 3
+  timeout=$((timeout - 3))
 done
 
 echo "Setting up defaults on MeshCentral"
@@ -267,4 +301,3 @@ break
 *) echo "invalid option $REPLY";;
 esac
 done
-
