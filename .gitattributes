@@ -1,0 +1,2 @@
+# Shell scripts must keep LF endings or bash fails on Linux ("/usr/bin/env: 'bash\r'").
+*.sh text eol=lf
